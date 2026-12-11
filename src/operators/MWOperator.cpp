@@ -63,7 +63,20 @@ template <int D> void MWOperator<D>::initOperExp(int M) {
 
 template <int D> const BandWidth &MWOperator<D>::getBandWidth(int i, int d) const {
     if (iscomplex()) return getComponentCplx(i, d).getBandWidth();
+    if (isIdentity(i, d)) return *this->identity_bw;
     return getComponent(i, d).getBandWidth();
+}
+
+template <int D> void MWOperator<D>::assignIdentity(int i, int d) {
+    if (iscomplex()) MSG_ABORT("Identity directions are only implemented for real operators");
+    if (this->identity_bw == nullptr) {
+        this->identity_bw = std::make_unique<BandWidth>(MaxDepth);
+        for (int n = 0; n < this->identity_bw->getDepth(); n++) {
+            this->identity_bw->setWidth(n, 0, 0); // T
+            this->identity_bw->setWidth(n, 3, 0); // A
+        }
+    }
+    this->oper_exp[i][d] = nullptr;
 }
 
 template <int D> OperatorTree<ComplexDouble> &MWOperator<D>::getComponentCplx(int i, int d) {
@@ -112,7 +125,8 @@ template <int D> int MWOperator<D>::getMaxBandWidth(int depth, int d) const {
 
 template <int D> void MWOperator<D>::clearBandWidths() {
     for (auto &i : this->oper_exp)
-        for (int d = 0; d < D; d++) i[d]->clearBandWidth();
+        for (int d = 0; d < D; d++)
+            if (i[d] != nullptr) i[d]->clearBandWidth();
     for (auto &i : this->oper_exp_cplx)
         for (int d = 0; d < D; d++) i[d]->clearBandWidth();
 }
@@ -123,6 +137,7 @@ template <int D> void MWOperator<D>::calcBandWidths(double prec) {
     auto calc_depth = [&](auto &exp) {
         for (auto &i : exp) {
             for (int d = 0; d < D; d++) {
+                if (i[d] == nullptr) continue; // identity direction
                 auto &oTree = *i[d];
                 oTree.calcBandWidth(prec);
                 const BandWidth &bw = oTree.getBandWidth();
@@ -133,6 +148,7 @@ template <int D> void MWOperator<D>::calcBandWidths(double prec) {
     };
     calc_depth(this->oper_exp);
     calc_depth(this->oper_exp_cplx);
+    if (this->identity_bw != nullptr) maxDepth = std::max(maxDepth, this->identity_bw->getDepth());
 
     this->band_max = std::vector<int>(maxDepth + 1, -1);
     std::array<int, D> none;
@@ -143,8 +159,7 @@ template <int D> void MWOperator<D>::calcBandWidths(double prec) {
     auto fold_widths = [&](const auto &exp) {
         for (const auto &i : exp) {
             for (int d = 0; d < D; d++) {
-                const auto &oTree = *i[d];
-                const BandWidth &bw = oTree.getBandWidth();
+                const BandWidth &bw = (i[d] == nullptr) ? *this->identity_bw : i[d]->getBandWidth();
                 for (int n = 0; n <= bw.getDepth(); n++) { // scale loop
                     for (int j = 0; j < 4; j++) {          // component loop
                         int w = bw.getWidth(n, j);

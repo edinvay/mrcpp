@@ -74,6 +74,14 @@ SeparableKernel<2> heat_identity_2term(double t);
  */
 SeparableKernel<3> landau_level_kernel(double mu, double t, double prec);
 
+/** @brief Exact kernel of one Landau level, B along x: R_x(mu) (x) I (x) I.
+ *
+ * @details One separable term, X = slater1d_gauss_exp(mu, prec) in x and the exact
+ * identity in y and z (no t, no identity error). See SeparableConvolution for the
+ * identity_depth that the y,z structure of the input requires.
+ */
+SeparableKernel<3> landau_level_kernel_exact(double mu, double prec);
+
 /// The product kernel x_factor(x) * K_yz(y, z), term by term
 SeparableKernel<3> tensor_x_yz(const GaussExp<1> &x_factor, const SeparableKernel<2> &yz);
 

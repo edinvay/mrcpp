@@ -202,26 +202,119 @@ TEST_CASE("Separable convolution: Slater x two-term identity", "[separable_convo
     SECTION("mu = 0.5, root/reach constructor") { applySlater(0.5, 3); }
 }
 
+// (e) Exact identity in y and z: X_mu (x) I (x) I against the true Slater-Gaussian convolution
+// in x, with an input much narrower in y,z than in x (deep y,z structure)
+void applySlaterIdentity(double mu, double b, int identity_depth) {
+    auto mra = makeMRA();
+    GaussFunc<3> f_func(std::array<double, 3>{a, b, b}, std::sqrt(a / pi) * (b / pi), r0);
+    FunctionTree<3> f_tree(mra);
+    build_grid(f_tree, f_func);
+    project(prec, f_tree, f_func);
+
+    SeparableConvolution<3> S(mra, landau_level_kernel_exact(mu, prec), prec, identity_depth);
+    REQUIRE(S.size() == 1);
+    REQUIRE(S.isIdentity(0, 1));
+    REQUIRE(S.isIdentity(0, 2));
+    REQUIRE(not S.isIdentity(0, 0));
+    FunctionTree<3> g_tree(mra);
+    apply(prec, g_tree, S, f_tree);
+
+    std::function<double(const Coord<3> &)> ref = [mu, b](const Coord<3> &r) {
+        double y = r[1] - r0[1], z = r[2] - r0[2];
+        return slaterGauss(mu, r[0] - r0[0]) * (b / pi) * std::exp(-b * (y * y + z * z));
+    };
+    FunctionTree<3> g_ref(mra);
+    build_grid(g_ref, f_tree); // the input grid alone misses the narrow y,z peak far out in x
+    build_grid(g_ref, g_tree);
+    project<3, double>(prec / 10.0, g_ref, ref);
+    double err = relDiff(g_tree, g_ref);
+    INFO("mu = " << mu << ", b = " << b << ", f depth " << f_tree.getDepth() << ", x tree depth "
+                 << S.getComponent(0, 0).getDepth() << ", rel err vs analytic = " << err);
+    REQUIRE(err < 10.0 * prec);
+}
+
+TEST_CASE("Separable convolution: Slater x exact identity", "[separable_convolution_identity], [separable_convolution], [mw_operator]") {
+    SECTION("mu = 1.5, b = 2, default identity depth") { applySlaterIdentity(1.5, 2.0, -1); }
+    SECTION("mu = 1.5, b = 300, default identity depth") { applySlaterIdentity(1.5, 300.0, -1); }
+    SECTION("mu = 0.5, b = 300, identity depth 10") { applySlaterIdentity(0.5, 300.0, 10); }
+}
+
+// (f) The two-term heat identity tends to the exact identity: for f = G_a(x) G_c(y) G_c(z)
+// the relative difference is the identity error on G_c G_c, E[(1 - e^{-tc u})^4]^{1/2},
+// u ~ Gamma(1), = (sum_j C(4,j) (-1)^j / (1 + j t c))^{1/2} ~ sqrt(24) (tc)^2
+TEST_CASE("Separable convolution: two-term identity tends to the exact identity", "[separable_convolution_identity_limit], [separable_convolution], [mw_operator]") {
+    auto mra = makeMRA();
+    const double mu = 1.5, c = a;
+    FunctionTree<3> f_tree(mra);
+    projectInput(f_tree);
+    SeparableConvolution<3> S_I(mra, landau_level_kernel_exact(mu, prec), prec);
+    FunctionTree<3> g_I(mra);
+    apply(prec, g_I, S_I, f_tree);
+    for (double t : {1.0e-2, 3.0e-3}) {
+        SeparableConvolution<3> S_t(mra, landau_level_kernel(mu, t, prec), prec);
+        FunctionTree<3> g_t(mra);
+        apply(prec, g_t, S_t, f_tree);
+        double x = t * c, s = 0.0;
+        const double binom[5] = {1.0, -4.0, 6.0, -4.0, 1.0};
+        for (int j = 0; j < 5; j++) s += binom[j] / (1.0 + j * x);
+        double expected = std::sqrt(s);
+        double diff = relDiff(g_t, g_I);
+        INFO("t = " << t << ", rel diff two-term vs exact = " << diff << ", expected " << expected);
+        REQUIRE(diff == Catch::Approx(expected).epsilon(0.05));
+    }
+}
+
+// (g) Identity in direction 0 and a negative coefficient (the sign goes on direction 1)
+TEST_CASE("Separable convolution: identity in direction 0, negative coefficient", "[separable_convolution_identity_sign], [separable_convolution], [mw_operator]") {
+    auto mra = makeMRA();
+    const double coef = -0.5, by = 1.0, bz = 3.0;
+    SeparableKernel<3> kern(1);
+    kern[0].coef = coef;
+    kern[0].identity = {true, false, false};
+    kern[0].factors[1].append(GaussFunc<1>(by, 1.0));
+    kern[0].factors[2].append(GaussFunc<1>(bz, 1.0));
+    SeparableConvolution<3> S(mra, kern, prec);
+
+    FunctionTree<3> f_tree(mra);
+    projectInput(f_tree);
+    FunctionTree<3> g_tree(mra);
+    apply(prec, g_tree, S, f_tree);
+
+    std::array<double, 3> gamma{a, a * by / (a + by), a * bz / (a + bz)};
+    double c0 = coef * std::pow(a / pi, 1.5) * std::sqrt(pi / (a + by)) * std::sqrt(pi / (a + bz));
+    GaussFunc<3> g_func(gamma, c0, r0);
+    FunctionTree<3> g_ref(mra);
+    build_grid(g_ref, g_func);
+    project(prec / 10.0, g_ref, g_func);
+    double err = relDiff(g_tree, g_ref);
+    INFO("rel err = " << err);
+    REQUIRE(g_tree.integrate() == Catch::Approx(coef * pi / std::sqrt(by * bz)).epsilon(10.0 * prec));
+    REQUIRE(err < 10.0 * prec);
+}
+
 // (d) Result independent of the number of OpenMP threads
 TEST_CASE("Separable convolution: thread invariance", "[separable_convolution_threads], [separable_convolution], [mw_operator]") {
     auto mra = makeMRA();
-    SeparableConvolution<3> S(mra, landau_level_kernel(1.0, 1.0e-2, prec), prec);
+    SeparableConvolution<3> S2(mra, landau_level_kernel(1.0, 1.0e-2, prec), prec);
+    SeparableConvolution<3> SI(mra, landau_level_kernel_exact(1.0, prec), prec);
     FunctionTree<3> f_tree(mra);
     projectInput(f_tree);
 
     int saved = mrcpp::max_threads;
-    std::vector<int> nodes;
-    std::vector<double> norms;
-    for (int n : {1, 4}) {
-        set_max_threads(n);
-        FunctionTree<3> g_tree(mra);
-        apply(prec, g_tree, S, f_tree);
-        nodes.push_back(g_tree.getNNodes());
-        norms.push_back(g_tree.getSquareNorm());
+    for (auto *S : {&S2, &SI}) {
+        std::vector<int> nodes;
+        std::vector<double> norms;
+        for (int n : {1, 4}) {
+            set_max_threads(n);
+            FunctionTree<3> g_tree(mra);
+            apply(prec, g_tree, *S, f_tree);
+            nodes.push_back(g_tree.getNNodes());
+            norms.push_back(g_tree.getSquareNorm());
+        }
+        REQUIRE(nodes[0] == nodes[1]);
+        REQUIRE(norms[0] == Catch::Approx(norms[1]).epsilon(1.0e-12));
     }
     set_max_threads(saved);
-    REQUIRE(nodes[0] == nodes[1]);
-    REQUIRE(norms[0] == Catch::Approx(norms[1]).epsilon(1.0e-12));
 }
 
 } // namespace separable_convolution

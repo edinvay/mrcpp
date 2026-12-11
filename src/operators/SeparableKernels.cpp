@@ -79,6 +79,14 @@ SeparableKernel<3> tensor_x_yz(const GaussExp<1> &x_factor, const SeparableKerne
     return out;
 }
 
+SeparableKernel<3> landau_level_kernel_exact(double mu, double prec) {
+    SeparableKernel<3> out(1);
+    out[0].coef = 1.0;
+    out[0].factors[0] = slater1d_gauss_exp(mu, prec);
+    out[0].identity = {false, true, true};
+    return out;
+}
+
 SeparableKernel<3> landau_level_kernel(double mu, double t, double prec) {
     return tensor_x_yz(slater1d_gauss_exp(mu, prec), heat_identity_2term(t));
 }

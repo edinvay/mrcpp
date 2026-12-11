@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "trees/MultiResolutionAnalysis.h"
+#include "trees/BandWidth.h"
 #include "trees/OperatorTree.h"
 #include "utils/Printer.h"
 
@@ -89,6 +90,18 @@ public:
     OperatorTree<ComplexDouble> &getComponentCplx(int i, int d);
     const OperatorTree<ComplexDouble> &getComponentCplx(int i, int d) const;
 
+    /** @brief Whether separable term `i` is the identity in direction `d`.
+     *
+     * @details An identity direction has no operator tree (null in the real
+     * expansion). In the non-standard form its blocks are exact: T and A are the
+     * unit matrix at translation 0 on every scale, B and C vanish. Its band width
+     * is 0 (T, A) and -1 (B, C) at every depth up to MaxDepth.
+     *
+     * @note Inline and unchecked: used in the innermost apply loop. Operators
+     * without identity directions (and complex ones) stop at the first test.
+     */
+    bool isIdentity(int i, int d) const { return this->identity_bw != nullptr and this->oper_exp[i][d] == nullptr; }
+
     /** @brief Band width of separable term `i` in direction `d`.
      *
      * @details Reads from whichever expansion is populated, so callers that
@@ -118,12 +131,14 @@ protected:
     std::vector<std::unique_ptr<OperatorTree<ComplexDouble>>> raw_exp_cplx;
     std::vector<int> band_max;
     std::vector<std::array<int, D>> band_max_dir; ///< per depth: largest band width in each direction
+    std::unique_ptr<BandWidth> identity_bw;       ///< band of an identity direction, set by assignIdentity
 
     MultiResolutionAnalysis<2> getOperatorMRA() const;
 
     void initOperExp(int M);
     void assign(int i, int d, OperatorTree<double> *oper) { this->oper_exp[i][d] = oper; }
     void assign(int i, int d, OperatorTree<ComplexDouble> *oper) { this->oper_exp_cplx[i][d] = oper; }
+    void assignIdentity(int i, int d); ///< real expansions only
 };
 
 } // namespace mrcpp

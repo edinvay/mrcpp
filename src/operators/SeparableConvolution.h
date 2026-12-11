@@ -42,6 +42,8 @@ namespace mrcpp {
 template <int D> struct SeparableTerm {
     double coef{1.0};
     std::array<GaussExp<1>, D> factors;
+    /// Exact identity in direction d (factors[d] is then ignored); not all directions
+    std::array<bool, D> identity{};
 };
 
 /// A separable kernel: K(r) = sum_t coef_t prod_d F_{t,d}(r_d)
@@ -73,18 +75,43 @@ template <int D> using SeparableKernel = std::vector<SeparableTerm<D>>;
  * tail of a factor with a cusp (Slater), loses accuracy (e.g. 6e-3 instead of
  * 3e-6 at prec 1e-5). Isotropic one-Gaussian terms are not affected.
  *
+ * Identity directions: SeparableTerm::identity[d] makes direction d the exact
+ * identity (no tree: T and A are unit blocks at translation 0 on every scale, B
+ * and C vanish), e.g. R_x(mu) (x) I (x) I. Balancing and the sign then use the
+ * other directions. An identity direction has wavelet blocks at every depth, so
+ * by the common-depth rule the other factors would need T blocks down to the
+ * depth of the input function in that direction. That depth is set by
+ * identity_depth (constructor), by default the depth of the deepest non-identity
+ * factor of the term. Too small a value loses the finer structure of the input in
+ * the identity directions; the T band, and so the operator size, roughly doubles
+ * with each extra level.
+ *
  * See SeparableKernels.h for builders (Slater function as a Gaussian sum,
  * two-term heat-kernel identity, one Landau level).
  */
 template <int D> class SeparableConvolution final : public ConvolutionOperator<D> {
 public:
-    SeparableConvolution(const MultiResolutionAnalysis<D> &mra, const SeparableKernel<D> &kernel, double prec);
-    SeparableConvolution(const MultiResolutionAnalysis<D> &mra, const SeparableKernel<D> &kernel, double prec, int root, int reach);
+    /** @param identity_depth Only for terms with identity directions: depth (number
+     * of scales below the operator root) down to which the other factors get their
+     * T blocks. Must cover the depth of the input function in the identity
+     * directions, or the contributions of its finer structure there are lost.
+     * Default (< 0): the depth of the deepest non-identity factor of the term. */
+    SeparableConvolution(const MultiResolutionAnalysis<D> &mra, const SeparableKernel<D> &kernel, double prec, int identity_depth = -1);
+    SeparableConvolution(const MultiResolutionAnalysis<D> &mra,
+                         const SeparableKernel<D> &kernel,
+                         double prec,
+                         int root,
+                         int reach,
+                         int identity_depth = -1);
+
+    int getIdentityDepth() const { return this->identityDepth; }
     SeparableConvolution(const SeparableConvolution &oper) = delete;
     SeparableConvolution &operator=(const SeparableConvolution &oper) = delete;
     ~SeparableConvolution() override = default;
 
 protected:
+    int identityDepth{-1};
+
     void initializeSeparable(const SeparableKernel<D> &kernel, double k_prec, double o_prec);
 };
 

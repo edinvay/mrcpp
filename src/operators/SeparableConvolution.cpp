@@ -74,8 +74,9 @@ protected:
 } // namespace
 
 template <int D>
-SeparableConvolution<D>::SeparableConvolution(const MultiResolutionAnalysis<D> &mra, const SeparableKernel<D> &kernel, double prec)
-        : ConvolutionOperator<D>(mra) {
+SeparableConvolution<D>::SeparableConvolution(const MultiResolutionAnalysis<D> &mra, const SeparableKernel<D> &kernel, double prec, int identity_depth)
+        : ConvolutionOperator<D>(mra)
+        , identityDepth(identity_depth) {
     int oldlevel = Printer::setPrintLevel(0);
     this->setBuildPrec(prec);
     initializeSeparable(kernel, prec / 10.0, prec);
@@ -83,8 +84,9 @@ SeparableConvolution<D>::SeparableConvolution(const MultiResolutionAnalysis<D> &
 }
 
 template <int D>
-SeparableConvolution<D>::SeparableConvolution(const MultiResolutionAnalysis<D> &mra, const SeparableKernel<D> &kernel, double prec, int root, int reach)
-        : ConvolutionOperator<D>(mra, root, reach) {
+SeparableConvolution<D>::SeparableConvolution(const MultiResolutionAnalysis<D> &mra, const SeparableKernel<D> &kernel, double prec, int root, int reach, int identity_depth)
+        : ConvolutionOperator<D>(mra, root, reach)
+        , identityDepth(identity_depth) {
     int oldlevel = Printer::setPrintLevel(0);
     this->setBuildPrec(prec);
     initializeSeparable(kernel, prec / 100.0, prec);
@@ -93,31 +95,45 @@ SeparableConvolution<D>::SeparableConvolution(const MultiResolutionAnalysis<D> &
 
 template <int D> void SeparableConvolution<D>::initializeSeparable(const SeparableKernel<D> &kernel, double k_prec, double o_prec) {
     if (kernel.empty()) MSG_ABORT("Empty separable kernel");
+    if (this->identityDepth > MaxDepth) MSG_ABORT("identity_depth beyond MaxDepth");
     auto k_mra = this->getKernelMRA();
     auto o_mra = this->getOperatorMRA();
 
     TreeBuilder<2> builder;
     OperatorAdaptor<double> adaptor(o_prec, o_mra.getMaxScale());
 
-    for (const auto &term : kernel) {
+    int M = static_cast<int>(kernel.size());
+    std::vector<std::array<OperatorTree<double> *, D>> trees(M);
+    for (int t = 0; t < M; t++) {
+        const auto &term = kernel[t];
         if (term.coef == 0.0) MSG_ABORT("Separable term with zero coefficient");
-        std::array<double, D> nu;
+        int nOper = 0, first = -1;
+        for (int d = 0; d < D; d++)
+            if (not term.identity[d]) {
+                nOper++;
+                if (first < 0) first = d;
+            }
+        if (nOper == 0) MSG_ABORT("Separable term with the identity in every direction");
+
+        // Balance the non-identity factors by their L1 norms; sign on the first of them
+        std::array<double, D> nu{};
         double prod = std::abs(term.coef);
         for (int d = 0; d < D; d++) {
+            if (term.identity[d]) continue;
             const auto &F = term.factors[d];
             if (F.size() == 0) MSG_ABORT("Empty factor in separable term");
-            nu[d] = 0.0;
             for (size_t k = 0; k < F.size(); k++) nu[d] += std::abs(F.getCoef(k)) * std::sqrt(pi / F.getFunc(k).getExp()[0]);
             prod *= nu[d];
         }
-        double G = std::pow(prod, 1.0 / D);
+        double G = std::pow(prod, 1.0 / nOper);
 
-        // Project the D balanced factors and expand each into an operator tree
+        // Project the balanced factors and expand each into an operator tree
         std::array<std::unique_ptr<FunctionTree<1>>, D> k_trees;
         std::array<std::unique_ptr<OperatorTree<double>>, D> o_trees;
         for (int d = 0; d < D; d++) {
+            if (term.identity[d]) continue;
             double s = G / nu[d];
-            if (d == 0) s = std::copysign(s, term.coef);
+            if (d == first) s = std::copysign(s, term.coef);
             GaussExp<1> k_func = term.factors[d];
             k_func *= s;
 
@@ -130,7 +146,7 @@ template <int D> void SeparableConvolution<D>::initializeSeparable(const Separab
             builder.build(*o_trees[d], calculator, adaptor, -1);
         }
 
-        // Common depth. An operator tree ends where the wavelet parts of its factor
+        // Common depth. An operator tree ends where the wavelet blocks of its factor
         // vanish: in 1D, the non-standard form needs the scaling-scaling (T) block
         // only at the coarsest scale. In D dimensions, a component with wavelets in
         // one direction uses the T blocks of the other directions at the same scale,
@@ -138,10 +154,19 @@ template <int D> void SeparableConvolution<D>::initializeSeparable(const Separab
         // combined with a narrow one, or the smooth tail of a factor that is deep only
         // near the diagonal (a cusp), loses those components at the finer scales.
         // So each factor is rebuilt with its T blocks down to the largest depth of the
-        // other factors of the term (where they still have wavelet blocks).
+        // other directions of the term (where they still have wavelet blocks).
+        // An identity direction has wavelet blocks at every depth; it stands for
+        // identity_depth, by default the depth of the deepest other factor.
+        int id_depth = this->identityDepth;
+        if (id_depth < 0) {
+            id_depth = 0;
+            for (int d = 0; d < D; d++)
+                if (not term.identity[d]) id_depth = std::max(id_depth, o_trees[d]->getDepth());
+        }
         std::array<int, D> depths;
-        for (int d = 0; d < D; d++) depths[d] = o_trees[d]->getDepth();
+        for (int d = 0; d < D; d++) depths[d] = term.identity[d] ? id_depth : o_trees[d]->getDepth();
         for (int d = 0; D > 1 and d < D; d++) {
+            if (term.identity[d]) continue;
             int depth = 0;
             for (int e = 0; e < D; e++)
                 if (e != d) depth = std::max(depth, depths[e]);
@@ -152,17 +177,22 @@ template <int D> void SeparableConvolution<D>::initializeSeparable(const Separab
         }
 
         for (int d = 0; d < D; d++) {
+            trees[t][d] = nullptr;
+            if (term.identity[d]) continue;
             o_trees[d]->mwTransform(BottomUp);
             o_trees[d]->calcSquareNorm();
             o_trees[d]->setupOperNodeCache();
+            trees[t][d] = o_trees[d].get();
             this->raw_exp.push_back(std::move(o_trees[d]));
         }
     }
 
-    int M = static_cast<int>(kernel.size());
     this->initOperExp(M);
-    for (int i = 0; i < M; i++)
-        for (int d = 0; d < D; d++) this->assign(i, d, this->raw_exp[D * i + d].get());
+    for (int t = 0; t < M; t++)
+        for (int d = 0; d < D; d++) {
+            if (trees[t][d] == nullptr) this->assignIdentity(t, d);
+            else this->assign(t, d, trees[t][d]);
+        }
 }
 
 template class SeparableConvolution<1>;
