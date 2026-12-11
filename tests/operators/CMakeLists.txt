@@ -1,4 +1,5 @@
 target_sources(mrcpp-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/cartesian_convolution.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/convolution_operator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/derivative_operator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/heat_evolution_operator.cpp
@@ -8,6 +9,7 @@ target_sources(mrcpp-tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/schrodinger_evolution_operator.cpp
     )
 
+add_Catch_test(NAME cartesian_convolution                   LABELS cartesian_convolution)
 add_Catch_test(NAME convolution_operator                    LABELS convolution_operator)
 add_Catch_test(NAME derivative_operator                     LABELS derivative_operator)
 add_Catch_test(NAME heat_evolution_operator                 LABELS heat_evolution_operator)
