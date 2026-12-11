@@ -26,6 +26,7 @@
 #include "catch2/catch_all.hpp"
 
 #include <cmath>
+#include <stdexcept>
 #include <functional>
 #include <memory>
 
@@ -237,6 +238,27 @@ TEST_CASE("Separable convolution: Slater x exact identity", "[separable_convolut
     SECTION("mu = 1.5, b = 2, default identity depth") { applySlaterIdentity(1.5, 2.0, -1); }
     SECTION("mu = 1.5, b = 300, default identity depth") { applySlaterIdentity(1.5, 300.0, -1); }
     SECTION("mu = 0.5, b = 300, identity depth 10") { applySlaterIdentity(0.5, 300.0, 10); }
+}
+
+// (h) An input deeper in the identity directions than identity_depth allows is an error, not a silent loss
+TEST_CASE("Separable convolution: too small identity_depth throws", "[separable_convolution_identity_check], [separable_convolution], [mw_operator]") {
+    auto mra = makeMRA();
+    const double b = 300.0;
+    GaussFunc<3> f_func(std::array<double, 3>{a, b, b}, std::sqrt(a / pi) * (b / pi), r0);
+    FunctionTree<3> f_tree(mra);
+    build_grid(f_tree, f_func);
+    project(prec, f_tree, f_func);
+
+    SeparableConvolution<3> S_shallow(mra, landau_level_kernel_exact(1.5, prec), prec, 2);
+    REQUIRE(S_shallow.getIdentityDepth(0) == 2);
+    FunctionTree<3> g_tree(mra);
+    REQUIRE_THROWS_AS(apply(prec, g_tree, S_shallow, f_tree), std::runtime_error);
+
+    // operators without identity directions are not affected
+    SeparableConvolution<3> S2(mra, landau_level_kernel(1.5, 1.0e-2, prec), prec);
+    REQUIRE(S2.getIdentityDepth(0) == -1);
+    FunctionTree<3> g2(mra);
+    REQUIRE_NOTHROW(apply(prec, g2, S2, f_tree));
 }
 
 // (f) The two-term heat identity tends to the exact identity: for f = G_a(x) G_c(y) G_c(z)

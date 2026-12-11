@@ -27,6 +27,11 @@
 #include "trees/BandWidth.h"
 #include "utils/Printer.h"
 #include "utils/Timer.h"
+#include "trees/MWNode.h"
+#include "trees/TreeIterator.h"
+
+#include <sstream>
+#include <stdexcept>
 
 using namespace Eigen;
 
@@ -197,6 +202,51 @@ template <int D> MultiResolutionAnalysis<2> MWOperator<D>::getOperatorMRA() cons
     auto oper_mra = MultiResolutionAnalysis<2>(oper_box, basis);
     return oper_mra;
 }
+
+template <int D> template <typename T> void MWOperator<D>::checkIdentityInput(MWTree<D, T> &inp, double tol) const {
+    if (this->identity_bw == nullptr) return;
+    double inp_norm = std::sqrt(inp.getSquareNorm());
+    for (size_t i = 0; i < this->oper_exp.size(); i++) {
+        int id_mask = 0;
+        for (int d = 0; d < D; d++)
+            if (isIdentity(i, d)) id_mask |= (1 << d);
+        if (id_mask == 0) continue;
+        int allowed = getIdentityDepth(i);
+        double lost2 = 0.0;
+        int deepest = -1;
+        TreeIterator<D, T> it(inp);
+        while (it.next()) {
+            MWNode<D, T> &node = it.getNode();
+            if (not node.isBranchNode() or node.isGenNode() or not node.hasCoefs()) continue;
+            int depth = node.getScale() - this->oper_root;
+            if (depth < allowed) continue;
+            const T *c = node.getCoefs();
+            int size = node.getKp1_d();
+            double node_lost2 = 0.0;
+            for (int comp = 1; comp < node.getTDim(); comp++) {
+                if ((comp & id_mask) == 0) continue;
+                for (int k = comp * size; k < (comp + 1) * size; k++) node_lost2 += std::norm(c[k]);
+            }
+            if (node_lost2 > 0.0) deepest = std::max(deepest, depth);
+            lost2 += node_lost2;
+        }
+        if (std::sqrt(lost2) > tol * inp_norm) {
+            std::ostringstream msg;
+            msg << "Separable term " << i << ": the input has wavelet content in an identity direction down to depth "
+                << deepest << " (scales below the operator root), but identity_depth is " << allowed
+                << " (relative norm of the unresolved part " << std::sqrt(lost2) / inp_norm << " > " << tol
+                << "). Build the operator with identity_depth >= " << deepest + 1 << ".";
+            throw std::runtime_error(msg.str());
+        }
+    }
+}
+
+template void MWOperator<1>::checkIdentityInput<double>(MWTree<1, double> &, double) const;
+template void MWOperator<2>::checkIdentityInput<double>(MWTree<2, double> &, double) const;
+template void MWOperator<3>::checkIdentityInput<double>(MWTree<3, double> &, double) const;
+template void MWOperator<1>::checkIdentityInput<ComplexDouble>(MWTree<1, ComplexDouble> &, double) const;
+template void MWOperator<2>::checkIdentityInput<ComplexDouble>(MWTree<2, ComplexDouble> &, double) const;
+template void MWOperator<3>::checkIdentityInput<ComplexDouble>(MWTree<3, ComplexDouble> &, double) const;
 
 template class MWOperator<1>;
 template class MWOperator<2>;

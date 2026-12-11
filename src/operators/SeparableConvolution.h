@@ -104,7 +104,10 @@ public:
                          int reach,
                          int identity_depth = -1);
 
+    /// identity_depth as given to the constructor (-1: default rule)
     int getIdentityDepth() const { return this->identityDepth; }
+    /// identity_depth used by term i after the default rule (-1: no identity direction)
+    using MWOperator<D>::getIdentityDepth;
     SeparableConvolution(const SeparableConvolution &oper) = delete;
     SeparableConvolution &operator=(const SeparableConvolution &oper) = delete;
     ~SeparableConvolution() override = default;

@@ -104,6 +104,7 @@ template <int D> void SeparableConvolution<D>::initializeSeparable(const Separab
 
     int M = static_cast<int>(kernel.size());
     std::vector<std::array<OperatorTree<double> *, D>> trees(M);
+    std::vector<int> id_depths(M, -1);
     for (int t = 0; t < M; t++) {
         const auto &term = kernel[t];
         if (term.coef == 0.0) MSG_ABORT("Separable term with zero coefficient");
@@ -163,6 +164,7 @@ template <int D> void SeparableConvolution<D>::initializeSeparable(const Separab
             for (int d = 0; d < D; d++)
                 if (not term.identity[d]) id_depth = std::max(id_depth, o_trees[d]->getDepth());
         }
+        if (nOper < D) id_depths[t] = id_depth;
         std::array<int, D> depths;
         for (int d = 0; d < D; d++) depths[d] = term.identity[d] ? id_depth : o_trees[d]->getDepth();
         for (int d = 0; D > 1 and d < D; d++) {
@@ -188,6 +190,7 @@ template <int D> void SeparableConvolution<D>::initializeSeparable(const Separab
     }
 
     this->initOperExp(M);
+    for (int t = 0; t < M; t++) this->setIdentityDepth(t, id_depths[t]);
     for (int t = 0; t < M; t++)
         for (int d = 0; d < D; d++) {
             if (trees[t][d] == nullptr) this->assignIdentity(t, d);
