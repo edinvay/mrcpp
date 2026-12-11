@@ -1,0 +1,86 @@
+/*
+ * MRCPP, a numerical library based on multiresolution analysis and
+ * the multiwavelet basis which provide low-scaling algorithms as well as
+ * rigorous error control in numerical computations.
+ * Copyright (C) 2021 Stig Rune Jensen, Jonas Juselius, Luca Frediani and contributors.
+ *
+ * This file is part of MRCPP.
+ *
+ * MRCPP is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * MRCPP is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with MRCPP.  If not, see <https://www.gnu.org/licenses/>.
+ *
+ * For information on the complete list of contributors to MRCPP, see:
+ * <https://mrcpp.readthedocs.io/>
+ */
+
+#include "SeparableKernels.h"
+
+#include <cmath>
+
+#include "functions/GaussFunc.h"
+#include "utils/Printer.h"
+#include "utils/math_utils.h"
+
+namespace mrcpp {
+
+GaussExp<1> slater1d_gauss_exp(double mu, double prec, double h) {
+    if (mu <= 0.0) MSG_ABORT("Slater kernel needs mu > 0");
+    if (prec <= 0.0 or prec >= 1.0) MSG_ABORT("Slater kernel needs 0 < prec < 1");
+    if (h <= 0.0) MSG_ABORT("Slater kernel needs h > 0");
+    double u_min = std::log(std::sqrt(prec / 2.0));
+    double u_max = std::log(std::sqrt(std::log(2.0 / prec)));
+    int k_min = static_cast<int>(std::floor(u_min / h));
+    int k_max = static_cast<int>(std::ceil(u_max / h));
+
+    GaussExp<1> out;
+    for (int k = k_min; k <= k_max; k++) {
+        double tau = std::exp(k * h);
+        double c = 2.0 * h / (std::sqrt(pi) * mu) * tau * std::exp(-tau * tau);
+        double s = mu * mu / (4.0 * tau * tau);
+        out.append(GaussFunc<1>(s, c));
+    }
+    return out;
+}
+
+GaussExp<1> heat_kernel_1d(double t) {
+    if (t <= 0.0) MSG_ABORT("Heat kernel needs t > 0");
+    GaussExp<1> out;
+    out.append(GaussFunc<1>(1.0 / (2.0 * t), 1.0 / std::sqrt(2.0 * pi * t)));
+    return out;
+}
+
+SeparableKernel<2> heat_identity_2term(double t) {
+    SeparableKernel<2> out(2);
+    out[0].coef = 2.0;
+    out[0].factors = {heat_kernel_1d(t), heat_kernel_1d(t)};
+    out[1].coef = -1.0;
+    out[1].factors = {heat_kernel_1d(2.0 * t), heat_kernel_1d(2.0 * t)};
+    return out;
+}
+
+SeparableKernel<3> tensor_x_yz(const GaussExp<1> &x_factor, const SeparableKernel<2> &yz) {
+    SeparableKernel<3> out;
+    for (const auto &t : yz) {
+        SeparableTerm<3> term;
+        term.coef = t.coef;
+        term.factors = {x_factor, t.factors[0], t.factors[1]};
+        out.push_back(term);
+    }
+    return out;
+}
+
+SeparableKernel<3> landau_level_kernel(double mu, double t, double prec) {
+    return tensor_x_yz(slater1d_gauss_exp(mu, prec), heat_identity_2term(t));
+}
+
+} // namespace mrcpp
