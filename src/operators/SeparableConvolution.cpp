@@ -45,6 +45,13 @@
 namespace mrcpp {
 
 namespace {
+/// A unit Gaussian of width w at 0, only for build_grid (grid hint of a general kernel)
+GaussExp<1> width_gauss(double w) {
+    GaussExp<1> g;
+    g.append(GaussFunc<1>(1.0 / (w * w), 1.0));
+    return g;
+}
+
 /* Operator adaptor that, besides the usual OperatorAdaptor rule (split row/column 0
  * nodes with non-zero wavelet parts), keeps splitting row/column 0 nodes down to a
  * minimum depth wherever the scaling-scaling (T) block is above the band threshold
@@ -121,6 +128,18 @@ template <int D> void SeparableConvolution<D>::initializeSeparable(const Separab
         double prod = std::abs(term.coef);
         for (int d = 0; d < D; d++) {
             if (term.identity[d]) continue;
+            if (term.funcs[d]) {
+                // General kernel: L1 norm from the projection of |f|
+                const auto &f = term.funcs[d];
+                FunctionTree<1> abs_tree(k_mra);
+                if (term.widths[d] > 0.0) mrcpp::build_grid(abs_tree, width_gauss(term.widths[d]));
+                std::function<double(const Coord<1> &)> af = [&f](const Coord<1> &r) { return std::abs(f(r[0])); };
+                mrcpp::project<1, double>(k_prec, abs_tree, af);
+                nu[d] = abs_tree.integrate();
+                if (not(nu[d] > 0.0)) MSG_ABORT("General kernel factor with zero L1 norm (not resolved by the projection? give a width)");
+                prod *= nu[d];
+                continue;
+            }
             const auto &F = term.factors[d];
             if (F.size() == 0) MSG_ABORT("Empty factor in separable term");
             for (size_t k = 0; k < F.size(); k++) nu[d] += std::abs(F.getCoef(k)) * std::sqrt(pi / F.getFunc(k).getExp()[0]);
@@ -135,12 +154,18 @@ template <int D> void SeparableConvolution<D>::initializeSeparable(const Separab
             if (term.identity[d]) continue;
             double s = G / nu[d];
             if (d == first) s = std::copysign(s, term.coef);
-            GaussExp<1> k_func = term.factors[d];
-            k_func *= s;
-
             k_trees[d] = std::make_unique<FunctionTree<1>>(k_mra);
-            mrcpp::build_grid(*k_trees[d], k_func);      // Empty grid adapted to each Gaussian's width
-            mrcpp::project(k_prec, *k_trees[d], k_func); // The whole factor as one 1D kernel
+            if (term.funcs[d]) {
+                const auto &f = term.funcs[d];
+                if (term.widths[d] > 0.0) mrcpp::build_grid(*k_trees[d], width_gauss(term.widths[d]));
+                std::function<double(const Coord<1> &)> sf = [&f, s](const Coord<1> &r) { return s * f(r[0]); };
+                mrcpp::project<1, double>(k_prec, *k_trees[d], sf);
+            } else {
+                GaussExp<1> k_func = term.factors[d];
+                k_func *= s;
+                mrcpp::build_grid(*k_trees[d], k_func);      // Empty grid adapted to each Gaussian's width
+                mrcpp::project(k_prec, *k_trees[d], k_func); // The whole factor as one 1D kernel
+            }
 
             CrossCorrelationCalculator calculator(*k_trees[d]);
             o_trees[d] = std::make_unique<OperatorTree<double>>(o_mra, o_prec);
@@ -196,6 +221,12 @@ template <int D> void SeparableConvolution<D>::initializeSeparable(const Separab
             if (trees[t][d] == nullptr) this->assignIdentity(t, d);
             else this->assign(t, d, trees[t][d]);
         }
+}
+
+std::function<double(double)> kernel_from_tree(const FunctionTree<1> &tree) {
+    const auto &box = tree.getMRA().getWorldBox();
+    double lo = box.getLowerBound(0), hi = box.getUpperBound(0);
+    return [&tree, lo, hi](double x) { return (x > lo and x < hi) ? tree.evalf({x}) : 0.0; };
 }
 
 template class SeparableConvolution<1>;

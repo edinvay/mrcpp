@@ -26,10 +26,12 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <vector>
 
 #include "ConvolutionOperator.h"
 #include "functions/GaussExp.h"
+#include "trees/FunctionTree.h"
 
 namespace mrcpp {
 
@@ -44,7 +46,18 @@ template <int D> struct SeparableTerm {
     std::array<GaussExp<1>, D> factors;
     /// Exact identity in direction d (factors[d] is then ignored); not all directions
     std::array<bool, D> identity{};
+    /** General 1D kernel in direction d: if set, it replaces factors[d]. It is projected
+     * (adaptively, to the kernel precision) on the kernel MRA; see kernel_from_tree for a
+     * kernel given as a FunctionTree<1>. */
+    std::array<std::function<double(double)>, D> funcs{};
+    /** Width hint (> 0) for funcs[d]: the projection grid is first refined around 0 as for a
+     * Gaussian of this width, so that a kernel narrower than the root cells is not missed.
+     * 0: no hint (the kernel must be resolved by the adaptive projection from the root). */
+    std::array<double, D> widths{};
 };
+
+/// A FunctionTree<1> as a kernel function (zero outside its box); the tree must outlive the operator construction
+std::function<double(double)> kernel_from_tree(const FunctionTree<1> &tree);
 
 /// A separable kernel: K(r) = sum_t coef_t prod_d F_{t,d}(r_d)
 template <int D> using SeparableKernel = std::vector<SeparableTerm<D>>;

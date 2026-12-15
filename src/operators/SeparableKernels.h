@@ -25,6 +25,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include "SeparableConvolution.h"
 #include "functions/GaussExp.h"
 
@@ -52,6 +54,16 @@ namespace mrcpp {
  * @param h Step in u = ln(tau)
  */
 GaussExp<1> slater1d_gauss_exp(double mu, double prec, double h = 0.2);
+
+/** @brief e^{-mu|x|}/mu as a function, the Green's function of (-1/2 d^2/dx^2 + mu^2/2), for a
+ * general-kernel factor (SeparableTerm::funcs) with width hint 1/mu. */
+std::function<double(double)> slater1d_function(double mu);
+
+/// One-direction kernel R(mu) = (-1/2 d^2/dx^2 + mu^2/2)^{-1} from slater1d_function (projected directly, no Gaussian sum)
+SeparableKernel<1> slater1d_kernel(double mu);
+
+/// R_z(mu) (x) I (x) I in 3D with the exact identity in the other directions (dir: the direction of R)
+SeparableKernel<3> slater1d_kernel_3d(double mu, int dir = 2);
 
 /** @brief Normalized 1D heat kernel g_t(y) = (2 pi t)^{-1/2} e^{-y^2/(2t)}.
  *

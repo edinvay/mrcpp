@@ -91,4 +91,25 @@ SeparableKernel<3> landau_level_kernel(double mu, double t, double prec) {
     return tensor_x_yz(slater1d_gauss_exp(mu, prec), heat_identity_2term(t));
 }
 
+std::function<double(double)> slater1d_function(double mu) {
+    if (not(mu > 0.0)) MSG_ABORT("slater1d_function: mu must be > 0");
+    return [mu](double x) { return std::exp(-mu * std::abs(x)) / mu; };
+}
+
+SeparableKernel<1> slater1d_kernel(double mu) {
+    SeparableTerm<1> t;
+    t.funcs[0] = slater1d_function(mu);
+    t.widths[0] = 1.0 / mu;
+    return {t};
+}
+
+SeparableKernel<3> slater1d_kernel_3d(double mu, int dir) {
+    if (dir < 0 or dir > 2) MSG_ABORT("slater1d_kernel_3d: dir must be 0, 1 or 2");
+    SeparableTerm<3> t;
+    for (int d = 0; d < 3; d++) t.identity[d] = (d != dir);
+    t.funcs[dir] = slater1d_function(mu);
+    t.widths[dir] = 1.0 / mu;
+    return {t};
+}
+
 } // namespace mrcpp
